@@ -55,6 +55,59 @@ hls-streamlens/
 ├── downloads/            # Created automatically when downloading via the API
 └── README.md
 
+```
 ---
+## Prerequisites
+- Python 3.10+ .
+- Chrome or Edge (for the browser extension).
+- ffmpeg (optional, recommended) — produces a clean MP4 container; falls back to streaming binary concatenation if not installed.
 
-**## P**
+
+---
+## Installation & Setup
+1. Clone the repository
+  - git clone [https://github.com/avinash-02/hls-streamlens.git](https://github.com/avinash-02/hls-streamlens.git)
+  - cd hls-streamlens
+2. Install Python dependencies
+  - python -m pip install fastapi uvicorn requests
+
+---
+## How to Use
+**Option A: Browser Extension (One-Click Workflow)**
+  1. Start the local server (keep this terminal open):
+    - python server.py  The API runs at http://127.0.0.1:8000 (interactive docs at http://127.0.0.1:8000/docs).
+    
+  2. Load the extension:
+  - Enable Developer mode (top-right toggle).
+  - Click Load unpacked and select the extension/ folder.
+
+  3. Load the extension:
+  - Open a page with an HLS video and hit Play.
+  - Click the H icon in your browser toolbar to see detected .m3u8 URLs.
+  - Click Download next to a media playlist (such as v1/prog_index.m3u8 rather than master.m3u8).
+  - Your merged .mp4 is saved to the downloads/ folder.
+  
+**Option B: Command Line (No Extension Needed)**
+Analyze a stream without downloading:
+- python hls_analyzer.py "[https://example.com/path/prog_index.m3u8](https://example.com/path/prog_index.m3u8)" --analyze-only.
+
+Analyze, download, and merge into an MP4:
+- python hls_analyzer.py "[https://example.com/path/prog_index.m3u8](https://example.com/path/prog_index.m3u8)" --output lecture.mp4.
+
+---
+## Stopping the Server
+Click inside the terminal window running python server.py and press Ctrl + C. 
+(Shutting down or restarting your computer also stops it automatically.)
+
+---
+## Limitations & Roadmap
+- Unencrypted streams only: Streams with #EXT-X-KEY (DRM/AES-encrypted) are detected and intentionally aborted.
+
+- Planned improvements:
+- Parse master.m3u8 (#EXT-X-STREAM-INF) to show human-readable resolution labels (1080p, 720p, 480p) in the extension popup instead of raw v0/v1 URLs.
+- Add a requirements.txt and one-click launcher (start.bat) or standalone executable for easier non-technical setup.
+- Add DASH (.mpd) support.
+- Support custom request headers/cookies for authenticated streams.
+
+## Disclaimer
+This tool is built for educational purposes and for inspecting or saving unencrypted streams you have permission to download. Respect website terms of service and copyright laws.
