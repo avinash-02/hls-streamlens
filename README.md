@@ -74,11 +74,10 @@ hls-streamlens/
 ---
 ## How to Use
 **Option A: Browser Extension (One-Click Workflow)**
-  1. Start the local server (keep this terminal open):
-    - python server.py.
-    The API runs at http://127.0.0.1:8000 (interactive docs at http://127.0.0.1:8000/docs).
+  1. Start the local server (keep this terminal open),the API runs at http://127.0.0.1:8000 (interactive docs at http://127.0.0.1:8000/docs) :
+  - python server.py
     
-  2. Load the extension:
+  3. Load the extension:
   - Enable Developer mode (top-right toggle).
   - Click Load unpacked and select the extension/ folder.
 
