@@ -5,8 +5,9 @@ const manualUrl = document.getElementById("manualUrl");
 const manualBtn = document.getElementById("manualBtn");
 const clearBtn = document.getElementById("clearBtn");
 
-// Cache analysis results so we don't re-query the server every 2s
+// Cache analysis results so we don't re-query the server
 const analysisCache = new Map();
+let lastRenderedSignature = "";
 
 async function analyzeUrl(url) {
   if (analysisCache.has(url)) return analysisCache.get(url);
@@ -35,7 +36,7 @@ function variantFilename(variant, index) {
   return `stream_${height}p.mp4`;
 }
 
-async function renderSingle(item, url) {
+function renderSingle(url) {
   const defaultName = (url.split("/").pop() || "lecture.m3u8").replace(
     /\.m3u8$/i,
     ".mp4"
@@ -59,22 +60,40 @@ async function renderSingle(item, url) {
 
 async function render(items) {
   listEl.innerHTML = "";
+
   if (!items || items.length === 0) {
-    listEl.innerHTML = '<div class="empty">No m3u8 streams detected yet...</div>';
+    listEl.classList.add("empty");
+    listEl.textContent = "No m3u8 streams detected yet…";
     return;
   }
 
-  // Newest first
-  for (const item of [...items].reverse()) {
-    let analysis;
-    try {
-      analysis = await analyzeUrl(item.url);
-    } catch (e) {
-      await renderSingle(item, item.url);
-      continue;
-    }
+  listEl.classList.remove("empty");
 
-    if (analysis.is_master && analysis.variants && analysis.variants.length > 0) {
+  // Analyze all items first (newest first)
+  const ordered = [...items].reverse();
+  const analyzed = await Promise.all(
+    ordered.map(async (item) => {
+      try {
+        const analysis = await analyzeUrl(item.url);
+        return { item, analysis };
+      } catch (e) {
+        return { item, analysis: null };
+      }
+    })
+  );
+
+  // Track every variant URL covered by a master.m3u8 so we hide duplicates
+  const coveredUrls = new Set();
+  for (const { analysis } of analyzed) {
+    if (analysis && analysis.is_master && analysis.variants) {
+      for (const variant of analysis.variants) {
+        if (variant.full_url) coveredUrls.add(variant.full_url);
+      }
+    }
+  }
+
+  for (const { item, analysis } of analyzed) {
+    if (analysis && analysis.is_master && analysis.variants && analysis.variants.length > 0) {
       // Render each variant with a clean resolution label
       for (const [idx, variant] of analysis.variants.entries()) {
         const div = document.createElement("div");
@@ -96,8 +115,9 @@ async function render(items) {
         div.appendChild(btn);
         listEl.appendChild(div);
       }
-    } else {
-      await renderSingle(item, item.url);
+    } else if (!coveredUrls.has(item.url)) {
+      // Only show raw URL if it isn't already represented by a master playlist variant
+      renderSingle(item.url);
     }
   }
 }
@@ -147,8 +167,6 @@ async function downloadStream(url, filename, btn) {
             : job.error;
         throw new Error(errMsg || "Job failed");
       }
-
-      // Still running — keep polling
     }
   } catch (e) {
     statusEl.textContent = "Error: " + e.message;
@@ -174,7 +192,6 @@ manualBtn.onclick = async () => {
     const analysis = await analyzeUrl(url);
 
     if (analysis.is_master && analysis.variants && analysis.variants.length > 0) {
-      // Auto-select the highest-bandwidth variant for manual paste
       const best = analysis.variants.reduce(
         (a, b) => (b.bandwidth || 0) - (a.bandwidth || 0),
         analysis.variants[0]
@@ -201,16 +218,20 @@ manualBtn.onclick = async () => {
 clearBtn.onclick = async () => {
   await chrome.storage.local.remove("m3u8List");
   analysisCache.clear();
+  lastRenderedSignature = "";
   render([]);
   statusEl.textContent = "Cleared.";
 };
 
-// Load detected streams
+// Load detected streams (only re-render when the URL list actually changes)
 async function load() {
   const data = await chrome.storage.local.get("m3u8List");
-  render(data.m3u8List || []);
+  const items = data.m3u8List || [];
+  const signature = items.map((x) => x.url).join("|");
+  if (signature === lastRenderedSignature) return;
+  lastRenderedSignature = signature;
+  render(items);
 }
 
 load();
-// Refresh every 2 seconds so newly detected streams appear automatically
 setInterval(load, 2000);
