@@ -54,3 +54,7 @@ hls-streamlens/
 │   └── popup.js          # Talks to the local FastAPI server
 ├── downloads/            # Created automatically when downloading via the API
 └── README.md
+
+---
+
+## Project Structure
