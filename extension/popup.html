@@ -3,94 +3,288 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HLS Downloader</title>
+  <title>HLS Streamlens</title>
   <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --border-hover: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --danger-hover: #fee2e2;
+      --danger-text: #dc2626;
+      --radius: 10px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
     body {
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      width: 400px;
-      padding: 16px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      width: 420px;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
     }
+
+    /* Header */
+    .header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      color: #ffffff;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #334155;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.5px;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
+    }
+
     h2 {
-      font-size: 16px;
-      margin: 0 0 12px 0;
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0;
+      letter-spacing: -0.01em;
     }
+
+    .subtitle {
+      font-size: 11px;
+      color: #94a3b8;
+      margin: 1px 0 0 0;
+    }
+
+    .badge {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: rgba(59, 130, 246, 0.18);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      padding: 3px 7px;
+      border-radius: 999px;
+    }
+
+    /* Main Content */
+    .container {
+      padding: 14px 16px 16px;
+    }
+
+    /* Manual URL Controls */
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 8px 11px;
+      font-size: 12px;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    input[type="text"]::placeholder {
+      color: #94a3b8;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    /* Buttons */
+    button {
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      background: var(--accent);
+      color: #ffffff;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+      white-space: nowrap;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    button:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .clear-btn {
+      background: var(--surface);
+      color: var(--text-muted);
+      border-color: var(--border);
+      padding: 7px 11px;
+    }
+
+    .clear-btn:hover:not(:disabled) {
+      background: var(--danger-hover);
+      color: var(--danger-text);
+      border-color: #fecaca;
+    }
+
+    /* Divider / Section Label */
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin: 0 0 8px 2px;
+    }
+
+    /* Stream List */
     #list {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      min-height: 40px;
+      max-height: 290px;
+      overflow-y: auto;
+      padding-right: 2px;
     }
+
+    #list::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    #list::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 999px;
+    }
+
     .item {
-      border: 1px solid #ccc;
-      border-radius: 6px;
-      padding: 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
+
+    .item:hover {
+      border-color: var(--border-hover);
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.06);
+    }
+
     .url {
       flex: 1;
       font-size: 12px;
-      color: #555;
+      line-height: 1.4;
+      color: var(--text);
       word-break: break-all;
-      margin-right: 10px;
     }
-    button {
-      padding: 6px 12px;
-      font-size: 12px;
-      cursor: pointer;
-      border: 1px solid #999;
-      border-radius: 4px;
-      background: #fff;
+
+    .item button {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #bfdbfe;
+      padding: 6px 11px;
+      font-weight: 600;
     }
-    button:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
+
+    .item button:hover:not(:disabled) {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
     }
+
+    /* Empty State */
+    .empty {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      text-align: center;
+      padding: 22px 14px;
+      background: var(--surface);
+      border: 1px dashed var(--border-hover);
+      border-radius: var(--radius);
+    }
+
+    /* Status Footer */
+    #status,
     .status {
       margin-top: 12px;
       font-size: 12px;
-      min-height: 1.4em;
+      color: #334155;
+      background: #e2e8f0;
+      border-radius: 8px;
+      padding: 8px 10px;
+      line-height: 1.4;
+      min-height: 1.2em;
+      word-break: break-word;
     }
-    .empty {
-      font-size: 13px;
-      color: #888;
-    }
-    .controls {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-    input[type="text"] {
-      flex: 1;
-      padding: 6px 8px;
-      font-size: 12px;
-      border: 1px solid #ccc;
-      border-radius: 4px;
-    }
-    .clear-btn {
-      padding: 6px 12px;
-    }
-    hr {
-      border: none;
-      border-top: 1px solid #eee;
-      margin: 16px 0;
+
+    #status:empty {
+      display: none;
     }
   </style>
 </head>
 <body>
-  <h2>HLS Downloader</h2>
+  <header class="header">
+    <div class="brand">
+      <div class="logo">H</div>
+      <div>
+        <h2>HLS Streamlens</h2>
+        <p class="subtitle">Local stream analyzer &amp; downloader</p>
+      </div>
+    </div>
+    <span class="badge">.m3u8</span>
+  </header>
 
-  <div class="controls">
-    <input type="text" id="manualUrl" placeholder="Paste .m3u8 URL here…" />
-    <button id="manualBtn">Download</button>
-    <button id="clearBtn" class="clear-btn">Clear</button>
-  </div>
+  <main class="container">
+    <div class="controls">
+      <input type="text" id="manualUrl" placeholder="Paste .m3u8 URL here…" />
+      <button id="manualBtn">Download</button>
+      <button id="clearBtn" class="clear-btn">Clear</button>
+    </div>
 
-  <hr />
+    <div class="section-label">Detected Streams</div>
+    <div id="list" class="empty">No m3u8 streams detected yet…</div>
+    <div id="status"></div>
+  </main>
 
-  <div id="list" class="empty">No m3u8 streams detected yet...</div>
-  <div id="status"></div>
   <script src="popup.js"></script>
 </body>
 </html>
