@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HLS Downloader</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      width: 400px;
+      padding: 16px;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 0 0 12px 0;
+    }
+    #list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 40px;
+    }
+    .item {
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .url {
+      flex: 1;
+      font-size: 12px;
+      color: #555;
+      word-break: break-all;
+      margin-right: 10px;
+    }
+    button {
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      border: 1px solid #999;
+      border-radius: 4px;
+      background: #fff;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 12px;
+      font-size: 12px;
+      min-height: 1.4em;
+    }
+    .empty {
+      font-size: 13px;
+      color: #888;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    input[type="text"] {
+      flex: 1;
+      padding: 6px 8px;
+      font-size: 12px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+    }
+    .clear-btn {
+      padding: 6px 12px;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #eee;
+      margin: 16px 0;
+    }
+  </style>
+</head>
+<body>
+  <h2>HLS Downloader</h2>
+
+  <div class="controls">
+    <input type="text" id="manualUrl" placeholder="Paste .m3u8 URL here…" />
+    <button id="manualBtn">Download</button>
+    <button id="clearBtn" class="clear-btn">Clear</button>
+  </div>
+
+  <hr />
+
+  <div id="list" class="empty">No m3u8 streams detected yet...</div>
+  <div id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
