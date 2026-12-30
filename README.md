@@ -1,42 +1,50 @@
-# HLS Streamlens
+# LectureLens Stream Downloader
 
-A lightweight, transparent **HLS (`.m3u8`) stream analyzer and downloader** combining a Python/FastAPI backend with a Manifest V3 browser extension for Chrome and Edge.
+A lightweight, transparent **HLS (`.m3u8`) and direct progressive video (`.mp4` / `.webm`) analyzer and downloader** combining a Python/FastAPI backend with a Manifest V3 browser extension for Chrome and Edge.
 
-Instead of acting like a black-box download manager, HLS Streamlens lets you inspect what a stream actually is—encryption status, init segment, segment count, and duration—before downloading and stitching it into a single `.mp4`.
+Instead of acting like a black-box download manager, LectureLens lets you inspect what a stream actually is—resolution variants, encryption status, init segment, segment count, and duration—before downloading and stitching it into a single `.mp4`.
 
 ---
 
 ## Why I Built This
 
-Most general-purpose download managers hide the mechanics of how modern web video actually works behind a single "Download" button. I built **HLS Streamlens** to:
+Most general-purpose download managers hide the mechanics of how modern web video actually works behind a single "Download" button. I built **LectureLens Stream Downloader** to:
 
-- **Understand adaptive streaming under the hood** by parsing `.m3u8` playlists and handling fragmented MP4 (`.m4s`) segments directly.
+- **Understand adaptive and direct streaming under the hood** by parsing `.m3u8` playlists, handling fragmented MP4 (`.m4s`) segments, and forwarding authenticated headers for direct video URLs.
 - **Keep the workflow lean and transparent**—no bloat, no schedulers, no opaque binaries. Just Python, FastAPI, optional `ffmpeg`, and a minimal Manifest V3 extension.
 - **Mirror the convenience of auto-detection tools** (like XDM) while keeping the codebase small enough to read, modify, and learn from in a few minutes.
 
 ---
 
-## How HLS Works (The Basics)
+## How It Works (The Basics)
 
-**HLS (HTTP Live Streaming)** is the protocol most modern video platforms use instead of serving one giant `.mp4` file. A video is broken down into:
+Modern learning platforms typically serve video in one of two ways:
 
-1. **Master Playlist (`master.m3u8`)** — An index listing available quality variants (e.g., 480p, 720p, 1080p) and where to find them.
-2. **Media Playlist (`prog_index.m3u8`)** — The table of contents for a single quality level, listing every video chunk in order along with metadata like duration (`#EXTINF`), initialization segment (`#EXT-X-MAP`), and encryption (`#EXT-X-KEY`).
+### 1. Adaptive Streaming — HLS (`.m3u8`)
+1. **Master Playlist (`master.m3u8`)** — An index listing available quality variants (e.g., 480p, 720p, 1200p) and separate audio tracks.
+2. **Media Playlist (`prog_index.m3u8`)** — The table of contents for a single quality level, listing every video chunk along with metadata like duration (`#EXTINF`), initialization segment (`#EXT-X-MAP`), and encryption (`#EXT-X-KEY`).
 3. **Media Segments (`.m4s` / `.ts`)** — Hundreds of small chunks (typically ~4–6 seconds each) served over HTTP.
 
-This lets video players start instantly, seek to any timestamp without downloading the whole file, and switch quality dynamically based on your internet speed.
+**What LectureLens does:**
+It fetches the playlist, parses quality variants and separate audio tracks, verifies the stream is unencrypted (no `#EXT-X-KEY`), downloads the segments concurrently, and merges/muxes them into a single local `.mp4` using `ffmpeg` (or streaming binary concatenation if `ffmpeg` is not installed).
 
-**What HLS Streamlens does:**
-It fetches the media playlist, verifies that the stream is unencrypted (no `#EXT-X-KEY`), downloads the init segment and all `.m4s` chunks concurrently, and merges them into a single local `.mp4` using `ffmpeg` (or streaming binary concatenation if `ffmpeg` is not installed).
+### 2. Direct Progressive Video (`.mp4` / `.webm`)
+Platforms like Zoom Cloud Recordings serve a single signed `.mp4` URL directly, often protected by `Referer` and session cookie checks.
+
+**What LectureLens does:**
+The extension automatically collects cookies from both the video URL and the referring page and forwards them along with the `Referer` and a browser-like `User-Agent` to the local FastAPI backend, which streams the file straight to disk in 1 MB chunks.
 
 ---
 
 ## Features
 
-- **Auto-Detection (Browser Extension):** Manifest V3 service worker watches network requests and captures `.m3u8` URLs automatically as you play a video.
-- **Manifest Analysis:** Reports playlist URL, base URL, encryption status, init segment, total segment count, target duration, and estimated total runtime.
-- **Concurrent Downloads:** Multi-threaded segment fetching with retries and a disk-space check before downloading.
-- **Background Jobs:** FastAPI runs downloads in a background thread with `/status/{job_id}` polling so closing the extension popup doesn't interrupt progress.
+- **Auto-Detection (Browser Extension):** Manifest V3 service worker watches network requests and captures both `.m3u8` and direct `.mp4`/`.webm` URLs automatically while ignoring tiny HLS initialization chunks (like `init_0.mp4`).
+- **Master Playlist & Quality Selection:** Parses `#EXT-X-STREAM-INF` to display clean resolution and bitrate options (e.g., `720p • 0.3 Mbps`) and hides duplicate sub-playlist URLs.
+- **Authenticated Direct Downloads:** Automatically merges and forwards browser cookies (`chrome.cookies` API), `Referer`, and a Chrome `User-Agent` to bypass `403 Forbidden` checks on signed video URLs.
+- **Separate Audio/Video Muxing:** Detects separate audio tracks in HLS master playlists (such as Vimeo streams) and muxes video + audio into a single `.mp4` via `ffmpeg`.
+- **Manifest Analysis:** Reports playlist URL, encryption status, init segment, total segment count, target duration, and estimated total runtime.
+- **Concurrent Downloads & Background Jobs:** Multi-threaded segment fetching with retries, plus FastAPI background threads and `/status/{job_id}` polling so closing the extension popup doesn't interrupt progress.
+- **Unique Filenames:** Automatically appends sequential numbers (`lecture_1.mp4`, `lecture_2.mp4`) to avoid overwriting existing files.
 - **Dual Mode:** Use it via the one-click browser extension **or** standalone from the command line.
 
 ---
@@ -44,14 +52,14 @@ It fetches the media playlist, verifies that the stream is unencrypted (no `#EXT
 ## Project Structure
 
 ```text
-hls-streamlens/
-├── hls_analyzer.py       # Core HLS parser, analyzer, segment downloader, and merger
-├── server.py             # FastAPI local bridge with background job tracking
+lecturelens/
+├── hls_analyzer.py       # Core HLS parser, analyzer, segment downloader, and FFmpeg merger
+├── server.py             # FastAPI local bridge with background jobs & direct stream downloading
 ├── extension/            # Chrome / Edge Manifest V3 extension
 │   ├── manifest.json
-│   ├── background.js     # Network listener that captures .m3u8 URLs
+│   ├── background.js     # Network listener for .m3u8 / .mp4 / .webm (filters init_*.mp4)
 │   ├── popup.html        # Minimal popup UI
-│   └── popup.js          # Talks to the local FastAPI server
+│   └── popup.js          # Talks to the local FastAPI server & forwards cookies/referer
 ├── downloads/            # Created automatically when downloading via the API
 └── README.md
 
@@ -77,11 +85,11 @@ hls-streamlens/
   1. Start the local server (keep this terminal open),the API runs at http://127.0.0.1:8000 (interactive docs at http://127.0.0.1:8000/docs) :
   - python server.py
     
-  3. Load the extension:
+  2. Load the extension:
   - Enable Developer mode (top-right toggle).
   - Click Load unpacked and select the extension/ folder.
 
-  3. Load the extension:
+  3. Capture & download::
   - Open a page with an HLS video and hit Play.
   - Click the H icon in your browser toolbar to see detected .m3u8 URLs.
   - Click Download next to a media playlist (such as v1/prog_index.m3u8 rather than master.m3u8).
