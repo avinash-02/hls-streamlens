@@ -90,8 +90,8 @@ lecturelens/
   - Click Load unpacked and select the extension/ folder.
 
   3. Capture & download::
-  - Open a page with an HLS video and hit Play.
-  - Click the H icon in your browser toolbar to see detected .m3u8 URLs.
+  - Open a page with an HLS/Direct Streaming video and hit Play.
+  - Click the L icon in your browser toolbar to see detected .m3u8 URLs.
   - Click Download next to a media playlist (such as v1/prog_index.m3u8 rather than master.m3u8).
   - Your merged .mp4 is saved to the downloads/ folder.
   
