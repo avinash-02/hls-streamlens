@@ -3,7 +3,7 @@
   "name": "HLS Detect & Download",
   "version": "1.0.0",
   "description": "Auto-detect HLS .m3u8 streams and send them to your local downloader",
-  "permissions": ["webRequest", "storage"],
+  "permissions": ["webRequest", "storage", "cookies"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"

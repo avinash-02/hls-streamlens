@@ -8,6 +8,7 @@ import threading
 import uuid
 from enum import Enum
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 from fastapi import FastAPI, HTTPException
@@ -47,6 +48,8 @@ class DownloadRequest(BaseModel):
     output: str = "lecture.mp4"
     output_dir: str | None = None
     variant_index: int | None = None
+    referer: str | None = None
+    cookie: str | None = None
 
 
 # In-memory job store (fine for a lean portfolio project)
@@ -73,14 +76,22 @@ def get_unique_output_path(filename: str, output_dir: str | None = None) -> Path
     return candidate
 
 
+def is_direct_video_url(url: str) -> bool:
+    """Return True if the URL path (ignoring query params) ends with .mp4 or .webm."""
+    path = urlparse(url).path.lower()
+    return path.endswith((".mp4", ".webm"))
+
+
 def _run_download(
     job_id: str,
     url: str,
     output: str,
     output_dir: str | None,
     variant_index: int | None,
+    referer: str | None = None,
+    cookie: str | None = None,
 ):
-    """Background thread: analyze, download video (+ separate audio if present), merge."""
+    """Background thread: direct download for MP4/WebM, or HLS analyze/download/merge."""
     output_path = get_unique_output_path(output, output_dir)
     # Keep temp segments next to output_path so custom drives save C: space
     tmp_dir = output_path.parent / f"tmp_{job_id}"
@@ -88,6 +99,43 @@ def _run_download(
     try:
         jobs[job_id]["status"] = JobStatus.RUNNING
 
+        # Direct progressive video (.mp4 / .webm): stream straight to disk
+        if is_direct_video_url(url):
+            headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                ),
+                "Accept": "*/*",
+                "Accept-Language": "en-US,en;q=0.9",
+            }
+            if referer:
+                headers["Referer"] = referer
+            if cookie:
+                headers["Cookie"] = cookie
+
+            print(
+                f"[Job {job_id}] Direct download | Referer={referer!r} | Cookie len={len(cookie or '')}"
+            )
+
+            with requests.get(url, headers=headers, stream=True, timeout=60) as r:
+                r.raise_for_status()
+                with open(output_path, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            f.write(chunk)
+
+            jobs[job_id]["status"] = JobStatus.DONE
+            jobs[job_id]["result"] = {
+                "file": output_path.name,
+                "path": str(output_path),
+                "had_separate_audio": False,
+                "size_bytes": output_path.stat().st_size if output_path.exists() else 0,
+            }
+            return
+
+        # Existing HLS (.m3u8) flow
         session = requests.Session()
         stream = HLSStream(url, session=session)
         stream.parse()
@@ -180,31 +228,32 @@ def analyze(req: AnalyzeRequest):
 @app.post("/download")
 def download(req: DownloadRequest):
     """Kick off a background download job and return the job id."""
-    session = requests.Session()
-    stream = HLSStream(req.url, session=session)
-    try:
-        stream.parse()
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    if not is_direct_video_url(req.url):
+        session = requests.Session()
+        stream = HLSStream(req.url, session=session)
+        try:
+            stream.parse()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
-    if stream.encrypted:
-        raise HTTPException(status_code=400, detail="Stream is encrypted (#EXT-X-KEY present)")
+        if stream.encrypted:
+            raise HTTPException(status_code=400, detail="Stream is encrypted (#EXT-X-KEY present)")
 
-    if stream.is_master and req.variant_index is None:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "message": "Master playlist: please select a variant",
-                "variants": stream.variants,
-            },
-        )
+        if stream.is_master and req.variant_index is None:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": "Master playlist: please select a variant",
+                    "variants": stream.variants,
+                },
+            )
 
-    if stream.is_master and (
-        req.variant_index is None
-        or req.variant_index < 0
-        or req.variant_index >= len(stream.variants)
-    ):
-        raise HTTPException(status_code=400, detail="Invalid variant index")
+        if stream.is_master and (
+            req.variant_index is None
+            or req.variant_index < 0
+            or req.variant_index >= len(stream.variants)
+        ):
+            raise HTTPException(status_code=400, detail="Invalid variant index")
 
     job_id = uuid.uuid4().hex
     jobs[job_id] = {
@@ -219,7 +268,15 @@ def download(req: DownloadRequest):
 
     thread = threading.Thread(
         target=_run_download,
-        args=(job_id, req.url, req.output, req.output_dir, req.variant_index),
+        args=(
+            job_id,
+            req.url,
+            req.output,
+            req.output_dir,
+            req.variant_index,
+            req.referer,
+            req.cookie,
+        ),
         daemon=True,
     )
     thread.start()

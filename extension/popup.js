@@ -9,6 +9,16 @@ const clearBtn = document.getElementById("clearBtn");
 const analysisCache = new Map();
 let lastRenderedSignature = "";
 
+function isDirectVideo(url) {
+  return /\.(mp4|webm)(\?|$)/i.test(url);
+}
+
+function cleanFilename(url, fallback = "lecture.mp4") {
+  const path = url.split("?")[0];
+  const raw = path.split("/").pop() || fallback;
+  return raw.replace(/\.m3u8$/i, ".mp4");
+}
+
 async function analyzeUrl(url) {
   if (analysisCache.has(url)) return analysisCache.get(url);
   const res = await fetch(`${API}/analyze`, {
@@ -36,22 +46,19 @@ function variantFilename(variant, index) {
   return `stream_${height}p.mp4`;
 }
 
-function renderSingle(url) {
-  const defaultName = (url.split("/").pop() || "lecture.m3u8").replace(
-    /\.m3u8$/i,
-    ".mp4"
-  );
+function renderSingle(url, referer = "") {
+  const defaultName = cleanFilename(url);
 
   const div = document.createElement("div");
   div.className = "item";
 
   const urlSpan = document.createElement("div");
   urlSpan.className = "url";
-  urlSpan.textContent = url;
+  urlSpan.textContent = isDirectVideo(url) ? `${defaultName} (direct video)` : url;
 
   const btn = document.createElement("button");
   btn.textContent = "Download";
-  btn.onclick = () => downloadStream(url, defaultName, btn, null);
+  btn.onclick = () => downloadStream(url, defaultName, btn, null, referer);
 
   div.appendChild(urlSpan);
   div.appendChild(btn);
@@ -63,21 +70,24 @@ async function render(items) {
 
   if (!items || items.length === 0) {
     listEl.classList.add("empty");
-    listEl.textContent = "No m3u8 streams detected yet…";
+    listEl.textContent = "No m3u8/mp4 streams detected yet…";
     return;
   }
 
   listEl.classList.remove("empty");
 
-  // Analyze all items first (newest first)
+  // Analyze HLS items first (newest first); skip /analyze for direct MP4/WebM
   const ordered = [...items].reverse();
   const analyzed = await Promise.all(
     ordered.map(async (item) => {
+      if (isDirectVideo(item.url)) {
+        return { item, analysis: null, direct: true };
+      }
       try {
         const analysis = await analyzeUrl(item.url);
-        return { item, analysis };
+        return { item, analysis, direct: false };
       } catch (e) {
-        return { item, analysis: null };
+        return { item, analysis: null, direct: false };
       }
     })
   );
@@ -95,7 +105,12 @@ async function render(items) {
     }
   }
 
-  for (const { item, analysis } of analyzed) {
+  for (const { item, analysis, direct } of analyzed) {
+    if (direct) {
+      renderSingle(item.url, item.referer || "");
+      continue;
+    }
+
     if (analysis && analysis.is_master && analysis.variants && analysis.variants.length > 0) {
       // Render each variant, passing the MASTER URL + variant_index to /download
       for (const [idx, variant] of analysis.variants.entries()) {
@@ -112,7 +127,7 @@ async function render(items) {
         const btn = document.createElement("button");
         btn.textContent = "Download";
         btn.onclick = () =>
-          downloadStream(item.url, variantFilename(variant, idx), btn, idx);
+          downloadStream(item.url, variantFilename(variant, idx), btn, idx, item.referer || "");
 
         div.appendChild(label);
         div.appendChild(btn);
@@ -124,12 +139,12 @@ async function render(items) {
       const hasMaster = analyzed.some((a) => a.analysis && a.analysis.is_master);
       if (isSeparateAudio && hasMaster) continue;
 
-      renderSingle(item.url);
+      renderSingle(item.url, item.referer || "");
     }
   }
 }
 
-async function downloadStream(url, filename, btn, variantIndex = null) {
+async function downloadStream(url, filename, btn, variantIndex = null, referer = "") {
   if (btn) {
     btn.textContent = "Downloading…";
     btn.disabled = true;
@@ -141,6 +156,22 @@ async function downloadStream(url, filename, btn, variantIndex = null) {
     const payload = { url, output: filename };
     if (variantIndex !== null) {
       payload.variant_index = variantIndex;
+    }
+    if (referer) {
+      payload.referer = referer;
+    }
+
+    // Grab cookies from both the video URL and the referer page (Zoom sets auth cookies on *.zoom.us)
+    const cookieMap = new Map();
+    const targetUrls = [url, referer].filter(Boolean);
+    for (const target of targetUrls) {
+      const found = await chrome.cookies.getAll({ url: target });
+      for (const c of found) {
+        cookieMap.set(c.name, c.value);
+      }
+    }
+    if (cookieMap.size > 0) {
+      payload.cookie = [...cookieMap.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
     }
 
     const res = await fetch(`${API}/download`, {
@@ -205,6 +236,11 @@ manualBtn.onclick = async () => {
   manualBtn.disabled = true;
 
   try {
+    if (isDirectVideo(url)) {
+      await downloadStream(url, cleanFilename(url), manualBtn, null, "");
+      return;
+    }
+
     const analysis = await analyzeUrl(url);
 
     if (analysis.is_master && analysis.variants && analysis.variants.length > 0) {
@@ -219,11 +255,7 @@ manualBtn.onclick = async () => {
       statusEl.textContent = `Auto-selecting ${resolutionLabel(best)}…`;
       await downloadStream(url, filename, manualBtn, bestIdx);
     } else {
-      const defaultName = (url.split("/").pop() || "lecture.m3u8").replace(
-        /\.m3u8$/i,
-        ".mp4"
-      );
-      await downloadStream(url, defaultName, manualBtn, null);
+      await downloadStream(url, cleanFilename(url), manualBtn, null);
     }
   } catch (e) {
     statusEl.textContent = "Error: " + e.message;
