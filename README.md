@@ -74,7 +74,7 @@ lecturelens/
 ---
 ## Installation & Setup
 1. Clone the repository
-  - git clone [https://github.com/avinash-02/hls-streamlens.git](https://github.com/avinash-02/hls-streamlens.git)
+  - git clone [https://github.com/avinash-02/lecturelens-stream-downloader](https://github.com/avinash-02/lecturelens-stream-downloader)
   - cd hls-streamlens
 2. Install Python dependencies
   - python -m pip install fastapi uvicorn requests
