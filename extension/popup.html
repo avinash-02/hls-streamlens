@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HLS Streamlens</title>
+  <title>LectureLens Stream Downloader</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -264,24 +264,24 @@
 <body>
   <header class="header">
     <div class="brand">
-      <div class="logo">H</div>
+      <div class="logo">L</div>
       <div>
-        <h2>HLS Streamlens</h2>
+        <h2>LectureLens</h2>
         <p class="subtitle">Local stream analyzer &amp; downloader</p>
       </div>
     </div>
-    <span class="badge">.m3u8</span>
+    <span class="badge">HLS/Direct</span>
   </header>
 
   <main class="container">
     <div class="controls">
-      <input type="text" id="manualUrl" placeholder="Paste .m3u8 URL here…" />
+      <input type="text" id="manualUrl" placeholder="Paste URL here…" />
       <button id="manualBtn">Download</button>
       <button id="clearBtn" class="clear-btn">Clear</button>
     </div>
 
     <div class="section-label">Detected Streams</div>
-    <div id="list" class="empty">No m3u8 streams detected yet…</div>
+    <div id="list" class="empty">No m3u8/mp4 streams detected yet…</div>
     <div id="status"></div>
   </main>
 

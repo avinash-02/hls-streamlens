@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from hls_analyzer import HLSStream
 
-app = FastAPI(title="HLS Analyzer API", version="1.0.0")
+app = FastAPI(title="LectureLens Stream Downloader API", version="1.0.0")
 
 # Allow the browser extension (chrome-extension://*) to call this API
 app.add_middleware(

@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "HLS Detect & Download",
+  "name": "LectureLens Stream Downloader",
   "version": "1.0.0",
-  "description": "Auto-detect HLS .m3u8 streams and send them to your local downloader",
+  "description": "Auto-detect HLS .m3u8 and direct MP4/WebM streams and send them to your local downloader",
   "permissions": ["webRequest", "storage", "cookies"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "HLS Downloader",
+    "default_title": "Stream Downloader",
     "default_popup": "popup.html"
   }
 }
