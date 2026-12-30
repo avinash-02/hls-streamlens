@@ -51,7 +51,7 @@ function renderSingle(url) {
 
   const btn = document.createElement("button");
   btn.textContent = "Download";
-  btn.onclick = () => downloadStream(url, defaultName, btn);
+  btn.onclick = () => downloadStream(url, defaultName, btn, null);
 
   div.appendChild(urlSpan);
   div.appendChild(btn);
@@ -82,19 +82,22 @@ async function render(items) {
     })
   );
 
-  // Track every variant URL covered by a master.m3u8 so we hide duplicates
+  // Track every variant and audio URL covered by a master.m3u8 so we hide duplicates
   const coveredUrls = new Set();
   for (const { analysis } of analyzed) {
-    if (analysis && analysis.is_master && analysis.variants) {
-      for (const variant of analysis.variants) {
+    if (analysis && analysis.is_master) {
+      for (const variant of analysis.variants || []) {
         if (variant.full_url) coveredUrls.add(variant.full_url);
+      }
+      for (const audio of analysis.audio_tracks || []) {
+        if (audio.full_url) coveredUrls.add(audio.full_url);
       }
     }
   }
 
   for (const { item, analysis } of analyzed) {
     if (analysis && analysis.is_master && analysis.variants && analysis.variants.length > 0) {
-      // Render each variant with a clean resolution label
+      // Render each variant, passing the MASTER URL + variant_index to /download
       for (const [idx, variant] of analysis.variants.entries()) {
         const div = document.createElement("div");
         div.className = "item";
@@ -109,20 +112,24 @@ async function render(items) {
         const btn = document.createElement("button");
         btn.textContent = "Download";
         btn.onclick = () =>
-          downloadStream(variant.full_url, variantFilename(variant, idx), btn);
+          downloadStream(item.url, variantFilename(variant, idx), btn, idx);
 
         div.appendChild(label);
         div.appendChild(btn);
         listEl.appendChild(div);
       }
     } else if (!coveredUrls.has(item.url)) {
-      // Only show raw URL if it isn't already represented by a master playlist variant
+      // Hide raw Vimeo audio-only sub-playlists if we already have a master playlist
+      const isSeparateAudio = /[?&]st=audio(&|$)/i.test(item.url);
+      const hasMaster = analyzed.some((a) => a.analysis && a.analysis.is_master);
+      if (isSeparateAudio && hasMaster) continue;
+
       renderSingle(item.url);
     }
   }
 }
 
-async function downloadStream(url, filename, btn) {
+async function downloadStream(url, filename, btn, variantIndex = null) {
   if (btn) {
     btn.textContent = "Downloading…";
     btn.disabled = true;
@@ -131,15 +138,24 @@ async function downloadStream(url, filename, btn) {
   statusEl.textContent = "Sending to local server…";
 
   try {
+    const payload = { url, output: filename };
+    if (variantIndex !== null) {
+      payload.variant_index = variantIndex;
+    }
+
     const res = await fetch(`${API}/download`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url, output: filename }),
+      body: JSON.stringify(payload),
     });
 
     if (!res.ok) {
       const err = await res.json();
-      throw new Error(err.detail || "Download failed");
+      const detail =
+        typeof err.detail === "object"
+          ? err.detail.message || JSON.stringify(err.detail)
+          : err.detail;
+      throw new Error(detail || "Download failed");
     }
 
     const data = await res.json();
@@ -192,19 +208,22 @@ manualBtn.onclick = async () => {
     const analysis = await analyzeUrl(url);
 
     if (analysis.is_master && analysis.variants && analysis.variants.length > 0) {
-      const best = analysis.variants.reduce(
-        (a, b) => (b.bandwidth || 0) - (a.bandwidth || 0),
-        analysis.variants[0]
-      );
-      const filename = variantFilename(best, 0);
+      let bestIdx = 0;
+      for (let i = 1; i < analysis.variants.length; i++) {
+        if ((analysis.variants[i].bandwidth || 0) > (analysis.variants[bestIdx].bandwidth || 0)) {
+          bestIdx = i;
+        }
+      }
+      const best = analysis.variants[bestIdx];
+      const filename = variantFilename(best, bestIdx);
       statusEl.textContent = `Auto-selecting ${resolutionLabel(best)}…`;
-      await downloadStream(best.full_url, filename, manualBtn);
+      await downloadStream(url, filename, manualBtn, bestIdx);
     } else {
       const defaultName = (url.split("/").pop() || "lecture.m3u8").replace(
         /\.m3u8$/i,
         ".mp4"
       );
-      await downloadStream(url, defaultName, manualBtn);
+      await downloadStream(url, defaultName, manualBtn, null);
     }
   } catch (e) {
     statusEl.textContent = "Error: " + e.message;

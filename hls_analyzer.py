@@ -3,14 +3,15 @@ HLS Stream Analyzer + Downloader
 
 Purpose: Inspect an HLS (.m3u8) stream to determine whether it can be
 downloaded locally into a single MP4. Supports both single playlists and
-master playlists (#EXT-X-STREAM-INF) with multiple quality variants.
+master playlists (#EXT-X-STREAM-INF) with multiple quality variants and
+separate audio tracks (#EXT-X-MEDIA:TYPE=AUDIO).
 
 Usage:
     python hls_analyzer.py "https://example.com/path/prog_index.m3u8"
 
 Requirements:
     pip install requests
-    ffmpeg (optional but recommended for clean merging)
+    ffmpeg (optional for single-stream merge, required for muxing separate audio/video)
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ class HLSStream:
         self.total_duration: float = 0.0
         self.is_master: bool = False
         self.variants: list[dict] = []
+        self.audio_tracks: list[dict] = []
 
     @staticmethod
     def _base_url(playlist_url: str) -> str:
@@ -51,7 +53,7 @@ class HLSStream:
 
     @staticmethod
     def _parse_attributes(line: str) -> dict[str, str]:
-        """Parse #EXT-X-STREAM-INF attributes into a dict."""
+        """Parse HLS attribute-list tags (#EXT-X-STREAM-INF, #EXT-X-MEDIA) into a dict."""
         attrs: dict[str, str] = {}
         content = line.split(":", 1)[1] if ":" in line else ""
         pattern = re.compile(r'([A-Z-]+)=(?:"([^"]*)"|([^,]+))')
@@ -110,6 +112,18 @@ class HLSStream:
                 if match:
                     self.init_segment = match.group(1)
 
+            if line.startswith("#EXT-X-MEDIA:"):
+                attrs = self._parse_attributes(line)
+                if attrs.get("TYPE") == "AUDIO" and attrs.get("URI"):
+                    self.audio_tracks.append({
+                        "group_id": attrs.get("GROUP-ID"),
+                        "name": attrs.get("NAME"),
+                        "language": attrs.get("LANGUAGE"),
+                        "default": attrs.get("DEFAULT") == "YES",
+                        "uri": attrs["URI"],
+                        "full_url": urljoin(self.base_url, attrs["URI"]),
+                    })
+
             if line.startswith("#EXT-X-STREAM-INF"):
                 self.is_master = True
                 attrs = self._parse_attributes(line)
@@ -125,6 +139,7 @@ class HLSStream:
                                 int(attrs["BANDWIDTH"]) if attrs.get("BANDWIDTH") else 0
                             ),
                             "codecs": attrs.get("CODECS"),
+                            "audio_group": attrs.get("AUDIO"),
                             "uri": uri,
                             "full_url": urljoin(self.base_url, uri),
                         })
@@ -145,6 +160,24 @@ class HLSStream:
                 except ValueError:
                     pass
 
+    def find_audio_track(self, audio_group: str | None) -> dict | None:
+        """Return the matching audio track for a variant's AUDIO group."""
+        if not self.audio_tracks:
+            return None
+
+        if audio_group:
+            matching = [t for t in self.audio_tracks if t["group_id"] == audio_group]
+            if matching:
+                for t in matching:
+                    if t["default"]:
+                        return t
+                return matching[0]
+
+        for t in self.audio_tracks:
+            if t["default"]:
+                return t
+        return self.audio_tracks[0]
+
     def report(self) -> None:
         print("=" * 60)
         print("HLS STREAM ANALYSIS")
@@ -157,7 +190,14 @@ class HLSStream:
             for v in self.variants:
                 bw = f"{v['bandwidth'] / 1_000_000:.1f} Mbps" if v["bandwidth"] else "?"
                 res = v["resolution"] or "?"
-                print(f"  - {res} @ {bw} -> {v['uri']}")
+                aud = f" [audio={v['audio_group']}]" if v.get("audio_group") else ""
+                print(f"  - {res} @ {bw}{aud} -> {v['uri']}")
+            print(f"Audio tracks : {len(self.audio_tracks)}")
+            for a in self.audio_tracks:
+                lang = a.get("language") or "?"
+                name = a.get("name") or "?"
+                dflt = " (default)" if a.get("default") else ""
+                print(f"  - [{a.get('group_id')}] {name} ({lang}){dflt} -> {a['uri']}")
         print(f"Encrypted    : {'YES (DRM-protected)' if self.encrypted else 'NO'}")
         print(f"Init segment : {self.init_segment or '(none listed)'}")
         print(f"Segments     : {len(self.segments)}")
@@ -234,52 +274,66 @@ class HLSStream:
                         f.write(chunk)
 
     def merge(self, files: list[Path], output: Path) -> None:
-        """Merge downloaded segments into a single MP4.
+        """Merge downloaded fMP4 (.m4s) segments into a single MP4.
 
-        Prefers ffmpeg for a proper fMP4 container; falls back to streaming
-        binary concatenation (works for independent fMP4 segments).
-        Streams to disk so we never hold the full file in RAM.
+        Binary-concatenates init + media segments in order (required for fMP4),
+        then remuxes with ffmpeg -c copy for a clean, seekable MP4 container.
+        Streams in 1 MB chunks so RAM usage stays low.
         """
         output.parent.mkdir(parents=True, exist_ok=True)
 
+        # 1. Stream-concatenate init + all .m4s segments in order
+        raw_path = output.with_suffix(".raw.mp4")
+        with open(raw_path, "wb") as out:
+            for path in files:
+                with open(path, "rb") as inp:
+                    while True:
+                        chunk = inp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+
+        # 2. Check if ffmpeg is available to remux cleanly
         try:
-            ffmpeg_available = subprocess.run(
-                ["ffmpeg", "-version"],
-                capture_output=True,
-            ).returncode == 0
+            ffmpeg_available = (
+                subprocess.run(
+                    ["ffmpeg", "-version"],
+                    capture_output=True,
+                ).returncode
+                == 0
+            )
         except FileNotFoundError:
             ffmpeg_available = False
 
         if ffmpeg_available:
-            # Build a concat demuxer input file
-            list_file = output.with_suffix(".txt")
-            with open(list_file, "w", encoding="utf-8") as f:
-                for path in files:
-                    f.write(f"file '{path.resolve()}'\n")
-
             cmd = [
                 "ffmpeg", "-y",
-                "-protocol_whitelist", "file,pipe",
-                "-f", "concat",
-                "-safe", "0",
-                "-i", str(list_file),
+                "-i", str(raw_path),
                 "-c", "copy",
                 str(output),
             ]
             subprocess.run(cmd, check=True)
-            list_file.unlink(missing_ok=True)
-            print(f"Merged via ffmpeg -> {output}")
+            raw_path.unlink(missing_ok=True)
+            print(f"Merged via binary concat + ffmpeg remux -> {output}")
         else:
-            # Fallback: stream segments to disk in order, never load all into RAM
-            with open(output, "wb") as out:
-                for path in files:
-                    with open(path, "rb") as inp:
-                        while True:
-                            chunk = inp.read(1024 * 1024)
-                            if not chunk:
-                                break
-                            out.write(chunk)
-            print(f"Merged via streaming concat -> {output}")
+            raw_path.replace(output)
+            print(f"Merged via streaming concat (no ffmpeg) -> {output}")
+
+    @staticmethod
+    def mux_video_and_audio(video_path: Path, audio_path: Path, output_path: Path) -> None:
+        """Mux separate video and audio MP4 files into a single final MP4."""
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(video_path),
+            "-i", str(audio_path),
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-c", "copy",
+            str(output_path),
+        ]
+        subprocess.run(cmd, check=True)
+        print(f"Muxed video + audio via ffmpeg -> {output_path}")
 
 
 def main() -> None:

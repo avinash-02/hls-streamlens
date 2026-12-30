@@ -45,6 +45,7 @@ class AnalyzeRequest(BaseModel):
 class DownloadRequest(BaseModel):
     url: str
     output: str = "lecture.mp4"
+    output_dir: str | None = None
     variant_index: int | None = None
 
 
@@ -52,12 +53,37 @@ class DownloadRequest(BaseModel):
 jobs: dict[str, dict] = {}
 
 
+def get_unique_output_path(filename: str, output_dir: str | None = None) -> Path:
+    """
+    Resolves the target folder (creating it if needed) and returns a unique
+    file path using sequential numbering if a file with the same name exists.
+    Example: lecture.mp4 -> lecture_1.mp4 -> lecture_2.mp4
+    """
+    base_dir = Path(output_dir).expanduser().resolve() if output_dir else DOWNLOAD_DIR
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    target = base_dir / filename
+    if not target.exists():
+        return target
+
+    stem, suffix = target.stem, target.suffix
+    counter = 1
+    while (candidate := base_dir / f"{stem}_{counter}{suffix}").exists():
+        counter += 1
+    return candidate
+
+
 def _run_download(
-    job_id: str, url: str, output: str, variant_index: int | None
+    job_id: str,
+    url: str,
+    output: str,
+    output_dir: str | None,
+    variant_index: int | None,
 ):
-    """Background thread: analyze, download, merge."""
-    output_path = DOWNLOAD_DIR / output
-    tmp_dir = DOWNLOAD_DIR / f"tmp_{job_id}"
+    """Background thread: analyze, download video (+ separate audio if present), merge."""
+    output_path = get_unique_output_path(output, output_dir)
+    # Keep temp segments next to output_path so custom drives save C: space
+    tmp_dir = output_path.parent / f"tmp_{job_id}"
 
     try:
         jobs[job_id]["status"] = JobStatus.RUNNING
@@ -71,8 +97,7 @@ def _run_download(
             jobs[job_id]["error"] = "Stream is encrypted (#EXT-X-KEY present)"
             return
 
-        # Resolve master playlist variant
-        target_url = url
+        audio_track = None
         if stream.is_master:
             if variant_index is None:
                 jobs[job_id]["status"] = JobStatus.FAILED
@@ -85,26 +110,47 @@ def _run_download(
                 jobs[job_id]["status"] = JobStatus.FAILED
                 jobs[job_id]["error"] = "Invalid variant index"
                 return
-            target_url = stream.variants[variant_index]["full_url"]
-            # Re-parse the selected variant playlist to get its segments
-            variant_stream = HLSStream(target_url, session=session)
+
+            selected = stream.variants[variant_index]
+            audio_track = stream.find_audio_track(selected.get("audio_group"))
+
+            variant_stream = HLSStream(selected["full_url"], session=session)
             variant_stream.parse()
             stream = variant_stream
 
-        files = stream.download_segments(tmp_dir)
-        stream.merge(files, output_path)
+        # Download video segments
+        video_files = stream.download_segments(tmp_dir / "video")
+
+        if audio_track:
+            # Separate audio stream detected: merge both into temp MP4s, then mux
+            video_mp4 = tmp_dir / "video_only.mp4"
+            audio_mp4 = tmp_dir / "audio_only.mp4"
+            stream.merge(video_files, video_mp4)
+
+            audio_stream = HLSStream(audio_track["full_url"], session=session)
+            audio_stream.parse()
+            audio_files = audio_stream.download_segments(tmp_dir / "audio")
+            audio_stream.merge(audio_files, audio_mp4)
+
+            HLSStream.mux_video_and_audio(video_mp4, audio_mp4, output_path)
+        else:
+            stream.merge(video_files, output_path)
 
         jobs[job_id]["status"] = JobStatus.DONE
         jobs[job_id]["result"] = {
-            "file": output,
+            "file": output_path.name,
             "path": str(output_path),
+            "had_separate_audio": audio_track is not None,
             "size_bytes": output_path.stat().st_size if output_path.exists() else 0,
         }
     except Exception as exc:
         jobs[job_id]["status"] = JobStatus.FAILED
         jobs[job_id]["error"] = str(exc)
+        print(f"[Job {job_id}] FAILED: {exc} (keeping temp folder: {tmp_dir})")
     finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        # Only clean up temp segments when the job succeeds
+        if jobs[job_id]["status"] == JobStatus.DONE:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 @app.post("/analyze")
@@ -126,6 +172,7 @@ def analyze(req: AnalyzeRequest):
         "target_duration": stream.target_duration,
         "total_duration": stream.total_duration,
         "variants": stream.variants,
+        "audio_tracks": stream.audio_tracks,
         "downloadable": not stream.encrypted,
     }
 
@@ -164,6 +211,7 @@ def download(req: DownloadRequest):
         "status": JobStatus.PENDING,
         "url": req.url,
         "output": req.output,
+        "output_dir": req.output_dir,
         "variant_index": req.variant_index,
         "result": None,
         "error": None,
@@ -171,7 +219,7 @@ def download(req: DownloadRequest):
 
     thread = threading.Thread(
         target=_run_download,
-        args=(job_id, req.url, req.output, req.variant_index),
+        args=(job_id, req.url, req.output, req.output_dir, req.variant_index),
         daemon=True,
     )
     thread.start()
